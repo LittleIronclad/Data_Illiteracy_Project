@@ -33,7 +33,7 @@ All data comes from public Steam endpoints.
 ## 4. Scope
 
 - **Games:** a selection of popular games from several genres (e.g. Action, RPG, Strategy, Simulation, Indie, Casual). We will choose games with enough reviews in every playtime range so that each genre is represented by several games, not just one.
-- **Filters:** we keep reviews from players who bought the game on Steam and exclude reviews of games received for free and reviews with missing or zero playtime. Early access reviews are flagged and checked separately.
+- **Filters:** we keep reviews from players who bought the game on Steam and exclude reviews with missing or zero playtime. 
 - **Out of scope:** review text / sentiment analysis, prices and sales, individual user profiles. We only look at the recommendation (positive / negative) and playtime.
 
 ## 5. Key definitions
@@ -49,7 +49,7 @@ All data comes from public Steam endpoints.
 
 1. Get a Steam API key and collect reviews for the selected games.
 2. Clean the data and compute relative playtime for every review.
-3. Group reviews into relative-playtime bins (log-scaled, since playtime is very skewed) and calculate the share of positive reviews per bin.
+3. Group reviews into relative-playtime bins (possibly log-scaled, since playtime can be skewed) and calculate the share of positive reviews per bin.
 4. Plot the share of positive reviews over relative playtime (all games together).
 5. Find the sweet spot and check whether reviews get more negative again at very high playtimes.
 
@@ -81,8 +81,8 @@ Everything is written in Python and SQL in Jupyter notebooks and shared via this
 ├── README.md
 ├── requirements.txt
 ├── data/            # local SQLite database (not committed, see .gitignore)
-├── notebooks/
-│   ├── 01_collect.ipynb
+├── scripts/
+│   ├── 01_collect.py
 │   ├── 02_clean.ipynb
 │   ├── 03_rq1_analysis.ipynb
 │   └── 04_rq2_genres.ipynb
