@@ -1,5 +1,7 @@
 import sqlite3
-
+import requests
+import time
+import json
 
 GENRES = ["Survival", "Simulation", "RPG", "Strategy", "Shooter", "Arcade"] 
 GAMES_PER_GENRE = 50
@@ -7,7 +9,8 @@ TOP_TAGS = 5
 MIN_REVIEWS = 2000   
 
 # Games Table: one row per game
-# genre_lists: one row per game
+# genre_lists: one row per (game, genre)
+# review table: one row per review
 
 def open_db():
     con = sqlite3.connect("steam_reviews.db")
@@ -42,3 +45,108 @@ def open_db():
         );
     """)
     return con
+
+last_request = {}
+
+def get_json(url, params, pause):
+    """General method to get request from a url with given params"""
+    server = url.split("/")[2]
+    for _ in range(6):
+
+        # waiting mechanism so we send the request multiple times if it failed the first few 
+        wait = pause - (time.time() - last_request.get(server, 0))
+        if wait > 0:
+            time.sleep(wait)
+        last_request[server] = time.time()
+
+        try:
+            response = requests.get(url, params=params, timeout=30,
+                                    headers={"User-Agent": "university research project"})
+        except requests.RequestException:
+            #time.sleep()
+            print("There was a problem with the Request")
+            continue
+        
+        if response.status_code == 200:
+            try:
+                return response.json()
+            except ValueError:
+                print("Value Error")
+                return None
+        
+        if response.status_code in (403, 429, 500, 502, 503, 504):
+            print(f"Error! server answered {response.status_code}")
+            continue
+        # if there is any other error we throw an exception
+        response.raise_for_status()              
+    raise RuntimeError(f"giving up on {url}")
+
+
+
+def store_details(appid):
+    """Gets game details"""
+    for _ in range(3):
+        data = get_json("https://store.steampowered.com/api/appdetails",
+                        {"appids": appid, "l": "english", "cc": "us"}, pause=1.6)
+        if data:
+            entry = data.get(str(appid), {})
+            return entry.get("data") if entry.get("success") else None
+        time.sleep(60)
+    return None
+
+
+def steamspy(params):
+    """Send request to SteamSpy which only allows about 1 request per second"""
+    return get_json("https://steamspy.com/api.php", params, pause=1.1) or {}
+
+def select_game():
+    """This function picks out the most popular games measured by amount of reviews"""
+
+    con = open_db()
+    for genre in GENRES:
+        amount = con.execute(f"SELECT COUNT(*) FROM genre_list WHERE genre = {genre}").fetchone()[0]
+        if amount >= GAMES_PER_GENRE: # if we found enough games in the genre already we do not need to gather more
+            print(f"{genre} already has enough games")
+            continue
+
+        # failsafe if the script is stopped during execution we delete all games from this genre in genre_list
+        con.execute(f"DELETE FROM genre_lists WHERE genre = {genre}")
+
+        print(f"\n{genre}")
+
+        # request candidates for our list and sort them by amount of reviews
+        game_candidates = list(steamspy({"request": "tag", "tag": genre}).values())
+        game_candidates.sort(key=lambda g: g["positive"] + g["negative"], reverse=True)
+
+        rank = 0
+        for game in game_candidates:
+            appid = int(game["appid"])
+            review_count = game["positive"] + ["negative"]
+            
+            # check 1: if game has enough reviews 
+            if review_count < MIN_REVIEWS:
+                break
+
+            tags = steamspy({"request": "appdetails", "appid": appid}).get("tags") or {}
+            
+            # TODO: check if genre is among the TOP_TAGS of the game
+
+            # Check 2: a real game (not DLC/soundtrack)
+            details = store_details(appid)
+            if not details or details.get("type") != "game":
+                continue
+
+            # when all checks are passe the game is saved into games and genre_lists (once, even if it is in several genres) and its rank.
+            categories = [c["description"] for c in details.get("categories", [])]
+            con.execute("INSERT OR IGNORE INTO games (appid, name, release_date, review_count, tags, "
+                        "is_singleplayer, is_multiplayer) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (appid, details.get("name"), details["release_date"]["date"], review_count,
+                         json.dumps(tags), int("Single-player" in categories),
+                         int("Multi-player" in categories)))
+            rank += 1
+            con.execute("INSERT INTO genre_lists VALUES (?, ?, ?)", (genre, appid, rank))
+            con.commit()
+            
+            print(f"Rank: {rank}, {details.get('name')} ({review_count} reviews)")
+            if rank == GAMES_PER_GENRE:
+                break
