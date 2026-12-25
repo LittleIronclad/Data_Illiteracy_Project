@@ -129,14 +129,17 @@ def select_game():
 
             tags = steamspy({"request": "appdetails", "appid": appid}).get("tags") or {}
             
-            # TODO: check if genre is among the TOP_TAGS of the game
+            # check 2: genre is among the TOP_TAGS of the game
+            tags = sorted(tags, key=tags.get, reverse=True) if isinstance(tags, dict) else []
+            if genre not in tags[:TOP_TAGS]:
+                continue
 
-            # Check 2: a real game (not DLC/soundtrack)
+            # check 3: a real game (not DLC/soundtrack)
             details = store_details(appid)
             if not details or details.get("type") != "game":
                 continue
 
-            # when all checks are passe the game is saved into games and genre_lists (once, even if it is in several genres) and its rank.
+            # when all checks are passed the game is saved into games and genre_lists (once, even if it is in several genres) and its rank.
             categories = [c["description"] for c in details.get("categories", [])]
             con.execute("INSERT OR IGNORE INTO games (appid, name, release_date, review_count, tags, "
                         "is_singleplayer, is_multiplayer) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -150,3 +153,8 @@ def select_game():
             print(f"Rank: {rank}, {details.get('name')} ({review_count} reviews)")
             if rank == GAMES_PER_GENRE:
                 break
+          
+        if rank < GAMES_PER_GENRE:
+            print(f"!!! only {rank} games found for {genre}")
+        
+        
