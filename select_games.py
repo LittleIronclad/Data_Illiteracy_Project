@@ -2,11 +2,18 @@ import sqlite3
 import requests
 import time
 import json
+import math
 
 GENRES = ["Survival", "Simulation", "RPG", "Strategy", "Shooter", "Arcade"] 
 GAMES_PER_GENRE = 50
 TOP_TAGS = 5  
 MIN_REVIEWS = 2000   
+BASE_REVIEWS = 1000 # they are used to calculate the median playtime
+
+BUCKETS = [0, 1/16, 1/8, 1/4, 1/2, 1, 2, 4, 8, 16, math.inf]
+BUCKET_NAMES = ["0-1/16", "1/16-1/8", "1/8-1/4", "1/4-1/2", "1/2-1",
+                "1-2", "2-4", "4-8", "8-16", "16+"]
+REVIEWS_URL = "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/"
 
 # Games Table: one row per game
 # genre_lists: one row per (game, genre)
@@ -100,7 +107,7 @@ def steamspy(params):
     return get_json("https://steamspy.com/api.php", params, pause=1.1) or {}
 
 def select_game():
-    """This function picks out the most popular games measured by amount of reviews"""
+    """This function picks out the most popular of each genre measured by amount of reviews"""
 
     con = open_db()
     for genre in GENRES:
@@ -157,4 +164,48 @@ def select_game():
         if rank < GAMES_PER_GENRE:
             print(f"!!! only {rank} games found for {genre}")
         
+
+
+def get_reviews(appid, cursor="*", min_hours=None, max_hours=None):
+    """one page (up to 100) of a game's most recent reviews"""
+    request = {
+        "appid": appid,
+        "filter": 1,              
+        "languages": ["all"],     
+        "review_type": 0,         
+        "purchase_type": 1,       
+        "num_per_page": 100,
+        "cursor": cursor,
+    }
+    if min_hours is not None:
+        request["playtime_min_hours"] = min_hours
+    if max_hours is not None:
+        request["playtime_max_hours"] = max_hours
+    data = get_json(REVIEWS_URL, {"input_json": json.dumps(request)}, pause=1.0) or {}
+    data = data.get("response", data)
+    return data.get("reviews") or [], data.get("cursor")
+
+def save_reviews():
+    """saves reviews in the database"""
+    pass
+
+def collect_game(con, appid):
+    """Take 1000 reviews, calculate the median, sort games into buckets"""
+    
+    # using cursor to navigate through the sites and recover after crashing
+    cursor = "*"
+
+   
+    while True:
+        have = con.execute("SELECT COUNT(*) FROM reviews WHERE appid = ? AND source = 'base'",
+                            (appid,)).fetchone()[0]
         
+        if have >= BASE_REVIEWS:
+            break
+        reviews, next_cursor = get_reviews(appid, cursor)
+        
+        save_reviews(con, appid, reviews[:BASE_REVIEWS - have], "base")
+        
+        if not reviews or not next_cursor or next_cursor == cursor:
+            break                                 
+        cursor = next_cursor
