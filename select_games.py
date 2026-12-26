@@ -3,6 +3,7 @@ import requests
 import time
 import json
 import math
+import statistics
 
 GENRES = ["Survival", "Simulation", "RPG", "Strategy", "Shooter", "Arcade"] 
 GAMES_PER_GENRE = 50
@@ -106,8 +107,8 @@ def steamspy(params):
     """Send request to SteamSpy which only allows about 1 request per second"""
     return get_json("https://steamspy.com/api.php", params, pause=1.1) or {}
 
-def select_game():
-    """This function picks out the most popular of each genre measured by amount of reviews"""
+def select_games():
+    """This function picks out the most popular games of each genre measured by amount of reviews"""
 
     con = open_db()
     for genre in GENRES:
@@ -185,12 +186,21 @@ def get_reviews(appid, cursor="*", min_hours=None, max_hours=None):
     data = data.get("response", data)
     return data.get("reviews") or [], data.get("cursor")
 
-def save_reviews():
-    """saves reviews in the database"""
-    pass
+def save_reviews(con, appid, reviews, source):
+    """saves given reviews in the database"""
+    before = con.total_changes
+    con.executemany(
+        "INSERT OR IGNORE INTO reviews VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [(str(r["recommendationid"]), appid, int(bool(r.get("voted_up"))),
+          (r.get("author") or {}).get("playtime_at_review"),
+          (r.get("author") or {}).get("playtime_forever"),
+          r.get("timestamp_created"), r.get("language"), source)
+         for r in reviews])
+    con.commit()
+    return con.total_changes - before
 
 def collect_game(con, appid):
-    """Take 1000 reviews, calculate the median, sort games into buckets"""
+    """Take 1000 reviews, calculate the median, sort reviews into buckets"""
     
     # using cursor to navigate through the sites and recover after crashing
     cursor = "*"
@@ -209,3 +219,24 @@ def collect_game(con, appid):
         if not reviews or not next_cursor or next_cursor == cursor:
             break                                 
         cursor = next_cursor
+
+    playtimes = [row[0] for row in con.execute(
+        "SELECT playtime_forever FROM reviews WHERE appid = ? AND source = 'base' "
+        "AND playtime_forever IS NOT NULL", (appid,))]
+
+    # calculate the median
+    median = statistics.median(playtimes) if playtimes else 0
+    
+    con.execute("UPDATE games SET median_playtime = ? WHERE appid = ?", (median, appid))
+    con.commit()
+    
+    if median == 0:
+        print("no playtime data, skipping buckets")
+        return
+
+    # TODO: sort reviews into buckets
+    for b in range(len(BUCKETS) - 1):
+        pass
+
+if __name__ == "main":
+    select_games()
